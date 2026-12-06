@@ -6,6 +6,7 @@ import { scoreJobs, type InteractionRecord, type JobRecord, type PreferenceRecor
 const querySchema = z.object({
   userId: z.string().uuid(),
   limit: z.coerce.number().int().positive().max(100).default(20),
+  excludeVisaRestricted: z.enum(["true", "false"]).optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -21,9 +22,9 @@ export async function GET(request: NextRequest) {
   const supabase = getSupabaseAdminClient();
 
   const preferencesResult = await supabase.from("job_preferences").select("*").eq("user_id", userId).maybeSingle();
-  const excludeRestricted = Boolean(
-    (preferencesResult.data as { exclude_visa_restricted?: boolean } | null)?.exclude_visa_restricted,
-  );
+  const excludeRestricted = parsed.data.excludeVisaRestricted === undefined
+    ? Boolean((preferencesResult.data as { exclude_visa_restricted?: boolean } | null)?.exclude_visa_restricted)
+    : parsed.data.excludeVisaRestricted === "true";
 
   let jobsQuery = supabase
     .from("jobs")

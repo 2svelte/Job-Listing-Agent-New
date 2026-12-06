@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { filterVisaRestricted } from "@/lib/filter-jobs";
+import { comparePostedDates, formatPostedDate } from "@/lib/job-dates";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import styles from "../dashboard.module.css";
 
@@ -14,6 +16,7 @@ type Job = {
   company_name: string;
   location: string | null;
   source_url: string;
+  posted_at: string | null;
   visa_requirement?: string | null;
 };
 
@@ -23,14 +26,7 @@ type Recommendation = {
   job: Job;
 };
 
-type LiveSearchJob = {
-  id: string;
-  title: string;
-  company_name: string;
-  location: string | null;
-  source_url: string;
-  visa_requirement?: string | null;
-};
+type LiveSearchJob = Job;
 
 const parseApiPayload = async <T extends object>(
   response: Response,
@@ -60,8 +56,10 @@ export default function AppHomePage() {
   const [locationInput, setLocationInput] = useState("");
   const [tagInput, setTagInput] = useState("");
   const [excludeVisaRestricted, setExcludeVisaRestricted] = useState(false);
+  const [sortByRecent, setSortByRecent] = useState(false);
 
   const [recommendations, setRecommendationsState] = useState<Recommendation[]>([]);
+  const [resultsSource, setResultsSource] = useState<"search" | "feed">("search");
   const [pageIndex, setPageIndex] = useState(0);
   const setRecommendations = (items: Recommendation[]) => {
     setRecommendationsState(items);
@@ -110,7 +108,7 @@ export default function AppHomePage() {
     }
 
     setStatus("Refreshing recommendations...");
-    const response = await fetch(`/api/recommendations?userId=${userId}&limit=12`);
+    const response = await fetch(`/api/recommendations?userId=${userId}&limit=100&excludeVisaRestricted=false`);
     const payload = await parseApiPayload<{
       recommendations?: Recommendation[];
       error?: string;
@@ -122,7 +120,8 @@ export default function AppHomePage() {
     }
 
     setRecommendations(payload.recommendations ?? []);
-    setStatus(`Loaded ${payload.recommendations?.length ?? 0} recommendation(s).`);
+    setResultsSource("feed");
+    setStatus("Recommendations loaded.");
   };
 
   const addInteraction = async (jobId: string, interactionType: "saved" | "liked" | "disliked") => {
@@ -195,7 +194,8 @@ export default function AppHomePage() {
         pages: 2,
         what: titles || undefined,
         where: locations || undefined,
-        excludeVisaRestricted,
+        sortBy: sortByRecent ? "date" : undefined,
+        excludeVisaRestricted: false,
       }),
     });
 
@@ -214,26 +214,35 @@ export default function AppHomePage() {
 
     const liveRecommendations: Recommendation[] = (syncResult.jobs ?? []).map((job) => ({
       score: 0.5,
-      reasons: ["Live result from your current search"],
+      reasons: [],
       job: {
         id: job.id,
         title: job.title,
         company_name: job.company_name,
         location: job.location,
         source_url: job.source_url,
+        posted_at: job.posted_at,
         visa_requirement: job.visa_requirement,
       },
     }));
 
     setRecommendations(liveRecommendations);
-    setStatus(`Found ${syncResult.fetchedCount ?? 0} live jobs.`);
+    setResultsSource("search");
+    setStatus("Job search complete.");
 
     setSearchBusy(false);
   };
 
-  const totalPages = Math.max(1, Math.ceil(recommendations.length / PAGE_SIZE));
+  const filteredRecommendations = filterVisaRestricted(recommendations, excludeVisaRestricted);
+  const sortedRecommendations = sortByRecent
+    ? [...filteredRecommendations].sort((a, b) => comparePostedDates(a.job.posted_at, b.job.posted_at))
+    : filteredRecommendations;
+  const displayedRecommendations = resultsSource === "feed"
+    ? sortedRecommendations.slice(0, 12)
+    : sortedRecommendations;
+  const totalPages = Math.max(1, Math.ceil(displayedRecommendations.length / PAGE_SIZE));
   const currentPage = Math.min(pageIndex, totalPages - 1);
-  const visibleRecommendations = recommendations.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const visibleRecommendations = displayedRecommendations.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
 
   const goToPage = (next: number) => {
     setPageIndex(next);
@@ -303,14 +312,31 @@ export default function AppHomePage() {
             <input value={tagInput} onChange={(event) => setTagInput(event.target.value)} />
           </label>
         </div>
-        <label className={styles.checkboxRow}>
-          <input
-            type="checkbox"
-            checked={excludeVisaRestricted}
-            onChange={(event) => setExcludeVisaRestricted(event.target.checked)}
-          />
-          Remove permanent visa / citizenship requirement
-        </label>
+        <details className={styles.filters}>
+          <summary>Filters</summary>
+          <label className={styles.checkboxRow}>
+            <input
+              type="checkbox"
+              checked={sortByRecent}
+              onChange={(event) => {
+                setSortByRecent(event.target.checked);
+                setPageIndex(0);
+              }}
+            />
+            Sort by most recent
+          </label>
+          <label className={styles.checkboxRow}>
+            <input
+              type="checkbox"
+              checked={excludeVisaRestricted}
+              onChange={(event) => {
+                setExcludeVisaRestricted(event.target.checked);
+                setPageIndex(0);
+              }}
+            />
+            Remove permanent visa / citizenship requirement
+          </label>
+        </details>
         <button disabled={searchBusy} onClick={searchJobs}>
           {searchBusy ? "Searching..." : "Search Jobs"}
         </button>
@@ -318,8 +344,8 @@ export default function AppHomePage() {
 
       <section className={styles.results}>
         <h2>Recommended Jobs</h2>
-        {recommendations.length === 0 ? (
-          <p>No recommendations yet. Save preferences or trigger job sync.</p>
+        {displayedRecommendations.length === 0 ? (
+          <p>{recommendations.length === 0 ? "No jobs to display. Search for jobs or refresh the feed." : "No jobs match the selected filters."}</p>
         ) : (
           <div className={styles.cards}>
             {visibleRecommendations.map((item) => (
@@ -329,15 +355,18 @@ export default function AppHomePage() {
                   {item.job.company_name}
                   {item.job.location ? ` · ${item.job.location}` : ""}
                 </p>
+                <p className={styles.cardMeta}>{formatPostedDate(item.job.posted_at, Date.now())}</p>
                 {item.job.visa_requirement === "restricted" ? (
                   <p className={styles.visaTag}>PR / citizens only</p>
                 ) : null}
                 <p className={styles.score}>Match score: {(item.score * 100).toFixed(1)}%</p>
-                <ul>
-                  {item.reasons.slice(0, 3).map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
+                {item.reasons.length > 0 ? (
+                  <ul>
+                    {item.reasons.slice(0, 3).map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className={styles.cardActions}>
                   <button disabled={!isUuid(item.job.id)} onClick={() => addInteraction(item.job.id, "saved")}>Save</button>
                   <button disabled={!isUuid(item.job.id)} onClick={() => addInteraction(item.job.id, "liked")}>Like</button>
@@ -356,7 +385,7 @@ export default function AppHomePage() {
               Previous
             </button>
             <span>
-              Page {currentPage + 1} of {totalPages} · {recommendations.length} jobs
+              Page {currentPage + 1} of {totalPages} · {displayedRecommendations.length} jobs
             </span>
             <button disabled={currentPage >= totalPages - 1} onClick={() => goToPage(currentPage + 1)}>
               Next

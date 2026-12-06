@@ -17,8 +17,8 @@ body {
 body {
   color: var(--foreground);
   background:
-    radial-gradient(circle at 8% 0%, #d9f3d6 0, transparent 45%),
-    radial-gradient(circle at 92% 100%, #d5e6ff 0, transparent 42%),
+    radial-gradient(circle at 8% 0%, #fdbcb4 0, transparent 45%),
+    radial-gradient(circle at 92% 100%, #98fbcb 0, transparent 42%),
     var(--background);
   font-family: var(--font-geist-sans), "Segoe UI", sans-serif;
 }

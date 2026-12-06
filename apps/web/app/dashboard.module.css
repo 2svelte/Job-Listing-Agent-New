@@ -60,6 +60,17 @@
   background: #fff;
 }
 
+.filters {
+  margin: 0 0 0.8rem;
+  font-size: 0.92rem;
+}
+
+.filters summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.6rem;
+}
+
 .checkboxRow {
   display: flex;
   align-items: center;
