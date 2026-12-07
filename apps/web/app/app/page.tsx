@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { filterAppliedJobs, filterVisaRestricted, isAppliedJob, type AppliedJob } from "@/lib/filter-jobs";
 import { formatPostedDate, sortJobsByRecent } from "@/lib/job-dates";
+import { matchesJobSearch, type PostedWithinDays } from "@/lib/search-jobs";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import styles from "../dashboard.module.css";
 
@@ -14,6 +15,7 @@ type Job = {
   id: string;
   title: string;
   company_name: string;
+  description?: string | null;
   location: string | null;
   source_url: string;
   source?: string;
@@ -57,6 +59,8 @@ export default function AppHomePage() {
   const [titleInput, setTitleInput] = useState("");
   const [locationInput, setLocationInput] = useState("");
   const [tagInput, setTagInput] = useState("");
+  const [companyInput, setCompanyInput] = useState("");
+  const [postedWithin, setPostedWithin] = useState("");
   const [excludeVisaRestricted, setExcludeVisaRestricted] = useState(false);
   const [excludeApplied, setExcludeApplied] = useState(false);
   const [appliedJobs, setAppliedJobs] = useState<AppliedJob[] | null>(null);
@@ -70,6 +74,8 @@ export default function AppHomePage() {
     setPageIndex(0);
   };
   const [searchBusy, setSearchBusy] = useState(false);
+  const postedWithinDays: PostedWithinDays | undefined = postedWithin === "1" ? 1
+    : postedWithin === "7" ? 7 : postedWithin === "21" ? 21 : undefined;
 
   useEffect(() => {
     const init = async () => {
@@ -243,6 +249,8 @@ export default function AppHomePage() {
       body: JSON.stringify({
         pages: 2,
         what: titles || undefined,
+        company: companyInput.trim() || undefined,
+        postedWithinDays,
         where: locations || undefined,
         sortBy: "date",
         excludeVisaRestricted: false,
@@ -269,6 +277,7 @@ export default function AppHomePage() {
         id: job.id,
         title: job.title,
         company_name: job.company_name,
+        description: job.description,
         location: job.location,
         source_url: job.source_url,
         source: job.source,
@@ -285,8 +294,17 @@ export default function AppHomePage() {
     setSearchBusy(false);
   };
 
+  const searchCriteria = {
+    what: titleInput,
+    company: companyInput,
+    postedWithinDays,
+  };
+  const searchNow = Date.now();
   const filteredRecommendations = filterAppliedJobs(
-    filterVisaRestricted(recommendations, excludeVisaRestricted),
+    filterVisaRestricted(
+      recommendations.filter((item) => matchesJobSearch(item.job, searchCriteria, searchNow)),
+      excludeVisaRestricted,
+    ),
     appliedJobs ?? [],
     excludeApplied,
   );
@@ -350,8 +368,11 @@ export default function AppHomePage() {
         <h2>Preference Inputs</h2>
         <div className={styles.prefGrid}>
           <label>
-            Job titles
-            <input value={titleInput} onChange={(event) => setTitleInput(event.target.value)} />
+            Job Title
+            <input value={titleInput} onChange={(event) => {
+              setTitleInput(event.target.value);
+              setPageIndex(0);
+            }} />
           </label>
           <label>
             Locations
@@ -366,6 +387,28 @@ export default function AppHomePage() {
             <input value={tagInput} onChange={(event) => setTagInput(event.target.value)} />
           </label>
         </div>
+        <div className={styles.prefGrid}>
+          <label>
+            Job Poster/Company
+            <input value={companyInput} onChange={(event) => {
+              setCompanyInput(event.target.value);
+              setPageIndex(0);
+            }} />
+          </label>
+          <label>
+            Date Posted
+            <select value={postedWithin} onChange={(event) => {
+              setPostedWithin(event.target.value);
+              setPageIndex(0);
+            }}>
+              <option value="">Any time</option>
+              <option value="1">Less than 24 hrs</option>
+              <option value="7">1 Week or less</option>
+              <option value="21">Not More Than 3 Weeks</option>
+            </select>
+          </label>
+        </div>
+        <p>Press Search Jobs to fetch matching listings.</p>
         <details className={styles.filters}>
           <summary>Filters</summary>
           <label className={styles.checkboxRow}>
@@ -414,7 +457,6 @@ export default function AppHomePage() {
                 {item.job.visa_requirement === "restricted" ? (
                   <p className={styles.visaTag}>PR / citizens only</p>
                 ) : null}
-                <p className={styles.score}>Match score: {(item.score * 100).toFixed(1)}%</p>
                 {item.reasons.length > 0 ? (
                   <ul>
                     {item.reasons.slice(0, 3).map((reason) => (

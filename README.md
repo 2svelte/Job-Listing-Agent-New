@@ -2,6 +2,15 @@
 
 This Turborepo starter is maintained by the Turborepo core team.
 
+Job posting dates use Adzuna's creation timestamp and are displayed in Melbourne
+time. Relative ages use one unit, with four weeks displayed as one month.
+
+Searches can filter by company name and posting age. Job-title terms match
+whole words or phrases in the title or description, not the company name.
+Preference text matching is case-insensitive.
+Adzuna provides description snippets, so some description matches may be
+unavailable. Date ranges include future-dated listings but exclude missing dates.
+
 ## Application tracking
 
 Apply the SQL migrations in `supabase/migrations` to your Supabase database before

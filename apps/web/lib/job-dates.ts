@@ -1,11 +1,6 @@
-const units = [
-  { name: "year", seconds: 365 * 24 * 60 * 60 },
-  { name: "month", seconds: 30 * 24 * 60 * 60 },
-  { name: "week", seconds: 7 * 24 * 60 * 60 },
-  { name: "day", seconds: 24 * 60 * 60 },
-  { name: "hour", seconds: 60 * 60 },
-  { name: "minute", seconds: 60 },
-] as const;
+const minute = 60 * 1000;
+const hour = 60 * minute;
+const day = 24 * hour;
 
 const timestamp = (value: string | null) => {
   if (!value) return null;
@@ -21,15 +16,40 @@ export function formatPostedDate(value: string | null, now: number): string {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "Australia/Melbourne",
   }).format(posted);
-  const seconds = Math.floor((now - posted) / 1000);
-  if (seconds < 0) return `Posted ${date}`;
+  const age = now - posted;
+  if (age < 0) return `Posted ${date}`;
 
-  const unit = units.find((item) => seconds >= item.seconds);
-  if (!unit) return `Posted ${date} (just now)`;
+  let amount: number;
+  let unit: string;
+  if (age < hour) {
+    amount = Math.floor(age / minute);
+    unit = "min";
+  } else if (age < day) {
+    amount = Math.floor(age / hour);
+    unit = "hour";
+  } else if (age < 7 * day) {
+    amount = Math.floor(age / day);
+    unit = "day";
+  } else if (age <= 7 * day) {
+    amount = 1;
+    unit = "week";
+  } else if (age < 15 * day) {
+    amount = 2;
+    unit = "week";
+  } else if (age < 28 * day) {
+    amount = 3;
+    unit = "week";
+  } else if (age < 365 * day) {
+    amount = Math.max(1, Math.floor(age / (30 * day)));
+    unit = "month";
+  } else {
+    amount = Math.floor(age / (365 * day));
+    unit = "year";
+  }
 
-  const amount = Math.floor(seconds / unit.seconds);
-  return `Posted ${date} (${amount} ${unit.name}${amount === 1 ? "" : "s"} ago)`;
+  return `Posted ${date} (${amount} ${unit}${amount === 1 ? "" : "s"} ago)`;
 }
 
 export function comparePostedDates(a: string | null, b: string | null): number {

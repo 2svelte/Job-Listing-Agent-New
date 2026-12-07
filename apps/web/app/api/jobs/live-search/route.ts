@@ -4,6 +4,14 @@ import { serverEnv } from "@/lib/server-env";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { classifyVisaByRules } from "@/lib/visa/rules";
 import { isMetroMelbourne, SYNC_LOCATION } from "@/lib/sync-targets";
+import {
+  escapeLikePattern,
+  matchesJobSearch,
+  postgresWordPattern,
+  quotePostgrestValue,
+  searchTerms,
+  type SearchCriteria,
+} from "@/lib/search-jobs";
 
 const ADZUNA_API_BASE_URL = "https://api.adzuna.com/v1/api/jobs";
 const ADZUNA_SOURCE = "adzuna";
@@ -11,6 +19,8 @@ const ADZUNA_SOURCE = "adzuna";
 const searchBodySchema = z.object({
   pages: z.number().int().positive().max(5).optional().default(1),
   what: z.string().min(1).max(120).optional(),
+  company: z.string().trim().min(1).max(120).optional(),
+  postedWithinDays: z.union([z.literal(1), z.literal(7), z.literal(21)]).optional(),
   whatExclude: z.string().min(1).max(120).optional(),
   where: z.string().min(1).max(120).optional(),
   sortBy: z.enum(["salary", "date", "relevance"]).optional(),
@@ -92,7 +102,12 @@ type DbJob = {
   visa_requirement: string | null;
 };
 
-const searchStoredJobs = async (what?: string, where?: string, excludeVisaRestricted = false) => {
+const searchStoredJobs = async (
+  criteria: SearchCriteria,
+  where: string | undefined,
+  excludeVisaRestricted: boolean,
+  now: number,
+) => {
   let query = getSupabaseAdminClient()
     .from("jobs")
     .select(
@@ -106,9 +121,23 @@ const searchStoredJobs = async (what?: string, where?: string, excludeVisaRestri
     query = query.neq("visa_requirement", "restricted");
   }
 
-  const titleTerms = termsOf(what);
+  const titleTerms = searchTerms(criteria.what);
   if (titleTerms.length) {
-    query = query.or(titleTerms.flatMap((t) => [`title.ilike.%${t}%`, `company_name.ilike.%${t}%`]).join(","));
+    query = query.or(titleTerms.flatMap((term) => {
+      const pattern = quotePostgrestValue(postgresWordPattern(term));
+      return [`title.imatch.${pattern}`, `description.imatch.${pattern}`];
+    }).join(","));
+  }
+
+  if (criteria.company) {
+    query = query.ilike("company_name", `%${escapeLikePattern(criteria.company)}%`);
+  }
+
+  if (criteria.postedWithinDays) {
+    const cutoff = new Date(now - criteria.postedWithinDays * 86400000).toISOString();
+    query = criteria.postedWithinDays === 1
+      ? query.gt("posted_at", cutoff)
+      : query.gte("posted_at", cutoff);
   }
 
   const locationTerms = termsOf(where);
@@ -121,7 +150,7 @@ const searchStoredJobs = async (what?: string, where?: string, excludeVisaRestri
     throw new Error(error.message);
   }
 
-  return (data ?? []) as unknown as DbJob[];
+  return ((data ?? []) as unknown as DbJob[]).filter((job) => matchesJobSearch(job, criteria, now));
 };
 
 export async function POST(request: NextRequest) {
@@ -134,14 +163,16 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { pages, what, whatExclude, sortBy, salaryMin, fullTime, permanent, excludeVisaRestricted } = parsed.data;
+  const { pages, what, company, postedWithinDays, whatExclude, sortBy, salaryMin, fullTime, permanent, excludeVisaRestricted } = parsed.data;
+  const criteria: SearchCriteria = { what, company, postedWithinDays };
+  const now = Date.now();
   const userWhere = parsed.data.where?.trim() || undefined;
   const where = userWhere ?? SYNC_LOCATION;
 
   let storedJobs: DbJob[] = [];
   try {
     // Stored jobs are already metro Melbourne from the sync, so only an explicit location narrows them further.
-    storedJobs = await searchStoredJobs(what, userWhere, excludeVisaRestricted);
+    storedJobs = await searchStoredJobs(criteria, userWhere, excludeVisaRestricted, now);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Failed to search stored jobs" },
@@ -168,12 +199,12 @@ export async function POST(request: NextRequest) {
         "content-type": "application/json",
       });
 
-      if (what) {
-        params.set("what", what);
+      if (company || what) {
+        params.set("what", (company ?? what ?? "").toLowerCase());
       }
 
       if (where) {
-        params.set("where", where);
+        params.set("where", where.toLowerCase());
       }
 
       if (whatExclude) {
@@ -248,7 +279,8 @@ export async function POST(request: NextRequest) {
         visa_requirement: classifyVisaByRules(title, description).requirement,
       };
     })
-      .filter((job) => !excludeVisaRestricted || job.visa_requirement !== "restricted");
+      .filter((job) => (!excludeVisaRestricted || job.visa_requirement !== "restricted") &&
+        matchesJobSearch(job, criteria, now));
 
     const seenUrls = new Set(storedJobs.map((job) => job.source_url));
     const liveOnly = jobs.filter((job) => !seenUrls.has(job.source_url));
