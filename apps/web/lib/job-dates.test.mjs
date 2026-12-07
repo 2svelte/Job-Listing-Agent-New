@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { comparePostedDates, formatPostedDate } from "./job-dates.ts";
+import { comparePostedDates, formatPostedDate, sortJobsByRecent } from "./job-dates.ts";
 
 const now = new Date(2026, 7, 9, 12).getTime();
 const ago = (seconds) => new Date(now - seconds * 1000).toISOString();
@@ -22,4 +22,14 @@ test("handles missing, invalid and future dates", () => {
 test("sorts recent dates first and missing or invalid dates last", () => {
   const dates = [null, ago(86400), "invalid", ago(3600)];
   assert.deepEqual(dates.sort(comparePostedDates), [ago(3600), ago(86400), null, "invalid"]);
+});
+
+test("sorts job results newest first without changing the original results", () => {
+  const jobs = [
+    { job: { posted_at: null } },
+    { job: { posted_at: ago(86400) } },
+    { job: { posted_at: ago(3600) } },
+  ];
+  assert.deepEqual(sortJobsByRecent(jobs), [jobs[2], jobs[1], jobs[0]]);
+  assert.equal(jobs[0].job.posted_at, null);
 });

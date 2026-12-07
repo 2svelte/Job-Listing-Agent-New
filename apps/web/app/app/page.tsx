@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { filterVisaRestricted } from "@/lib/filter-jobs";
-import { comparePostedDates, formatPostedDate } from "@/lib/job-dates";
+import { filterAppliedJobs, filterVisaRestricted, isAppliedJob, type AppliedJob } from "@/lib/filter-jobs";
+import { formatPostedDate, sortJobsByRecent } from "@/lib/job-dates";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import styles from "../dashboard.module.css";
 
@@ -16,6 +16,8 @@ type Job = {
   company_name: string;
   location: string | null;
   source_url: string;
+  source?: string;
+  source_job_id?: string;
   posted_at: string | null;
   visa_requirement?: string | null;
 };
@@ -56,7 +58,9 @@ export default function AppHomePage() {
   const [locationInput, setLocationInput] = useState("");
   const [tagInput, setTagInput] = useState("");
   const [excludeVisaRestricted, setExcludeVisaRestricted] = useState(false);
-  const [sortByRecent, setSortByRecent] = useState(false);
+  const [excludeApplied, setExcludeApplied] = useState(false);
+  const [appliedJobs, setAppliedJobs] = useState<AppliedJob[] | null>(null);
+  const [markingJobId, setMarkingJobId] = useState<string | null>(null);
 
   const [recommendations, setRecommendationsState] = useState<Recommendation[]>([]);
   const [resultsSource, setResultsSource] = useState<"search" | "feed">("search");
@@ -70,16 +74,31 @@ export default function AppHomePage() {
   useEffect(() => {
     const init = async () => {
       const { data } = await supabase.auth.getSession();
-      const user = data.session?.user;
-      if (!user) {
+      const session = data.session;
+      if (!session) {
         router.replace("/login");
         return;
       }
+      const user = session.user;
 
       setUserId(user.id);
       setEmail(user.email ?? "");
       setLoadingSession(false);
       setStatus("Session loaded.");
+
+      try {
+        const appliedResponse = await fetch("/api/user/applied-jobs", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const appliedPayload = await parseApiPayload<{ jobs: AppliedJob[] }>(appliedResponse);
+        if (!appliedResponse.ok || !appliedPayload.jobs) {
+          setStatus(appliedPayload.error ?? "Unable to load applied jobs.");
+        } else {
+          setAppliedJobs(appliedPayload.jobs);
+        }
+      } catch {
+        setStatus("Unable to load applied jobs. Check your connection and reload the page.");
+      }
 
       const prefResponse = await fetch(`/api/user/preferences?userId=${user.id}`);
       const prefPayload = await parseApiPayload<{ preferences?: { exclude_visa_restricted?: boolean } | null }>(
@@ -124,7 +143,7 @@ export default function AppHomePage() {
     setStatus("Recommendations loaded.");
   };
 
-  const addInteraction = async (jobId: string, interactionType: "saved" | "liked" | "disliked") => {
+  const addInteraction = async (jobId: string, interactionType: "saved") => {
     if (!userId) {
       return;
     }
@@ -148,6 +167,37 @@ export default function AppHomePage() {
 
     setStatus(`Recorded ${interactionType}.`);
     await loadRecommendations();
+  };
+
+  const markApplied = async (job: Job) => {
+    setMarkingJobId(job.id);
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data.session) {
+        setStatus(error?.message ?? "Sign in to mark a job as applied.");
+        return;
+      }
+      const response = await fetch("/api/user/applied-jobs", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        body: JSON.stringify(job),
+      });
+      const payload = await parseApiPayload<{ job: AppliedJob }>(response);
+      if (!response.ok || !payload.job) {
+        setStatus(payload.error ?? "Unable to mark the job as applied.");
+        return;
+      }
+      const appliedJob = payload.job;
+      setAppliedJobs((previous) => [...(previous ?? []), appliedJob]);
+      setStatus("Job marked as applied.");
+    } catch {
+      setStatus("Unable to mark the job as applied. Check your connection and try again.");
+    } finally {
+      setMarkingJobId(null);
+    }
   };
 
   const searchJobs = async () => {
@@ -194,7 +244,7 @@ export default function AppHomePage() {
         pages: 2,
         what: titles || undefined,
         where: locations || undefined,
-        sortBy: sortByRecent ? "date" : undefined,
+        sortBy: "date",
         excludeVisaRestricted: false,
       }),
     });
@@ -221,6 +271,8 @@ export default function AppHomePage() {
         company_name: job.company_name,
         location: job.location,
         source_url: job.source_url,
+        source: job.source,
+        source_job_id: job.source_job_id,
         posted_at: job.posted_at,
         visa_requirement: job.visa_requirement,
       },
@@ -233,10 +285,12 @@ export default function AppHomePage() {
     setSearchBusy(false);
   };
 
-  const filteredRecommendations = filterVisaRestricted(recommendations, excludeVisaRestricted);
-  const sortedRecommendations = sortByRecent
-    ? [...filteredRecommendations].sort((a, b) => comparePostedDates(a.job.posted_at, b.job.posted_at))
-    : filteredRecommendations;
+  const filteredRecommendations = filterAppliedJobs(
+    filterVisaRestricted(recommendations, excludeVisaRestricted),
+    appliedJobs ?? [],
+    excludeApplied,
+  );
+  const sortedRecommendations = sortJobsByRecent(filteredRecommendations);
   const displayedRecommendations = resultsSource === "feed"
     ? sortedRecommendations.slice(0, 12)
     : sortedRecommendations;
@@ -317,13 +371,14 @@ export default function AppHomePage() {
           <label className={styles.checkboxRow}>
             <input
               type="checkbox"
-              checked={sortByRecent}
+              checked={excludeApplied}
+              disabled={appliedJobs === null}
               onChange={(event) => {
-                setSortByRecent(event.target.checked);
+                setExcludeApplied(event.target.checked);
                 setPageIndex(0);
               }}
             />
-            Sort by most recent
+            Show non-applied jobs only
           </label>
           <label className={styles.checkboxRow}>
             <input
@@ -369,8 +424,12 @@ export default function AppHomePage() {
                 ) : null}
                 <div className={styles.cardActions}>
                   <button disabled={!isUuid(item.job.id)} onClick={() => addInteraction(item.job.id, "saved")}>Save</button>
-                  <button disabled={!isUuid(item.job.id)} onClick={() => addInteraction(item.job.id, "liked")}>Like</button>
-                  <button disabled={!isUuid(item.job.id)} onClick={() => addInteraction(item.job.id, "disliked")}>Dislike</button>
+                  <button
+                    disabled={appliedJobs === null || markingJobId !== null || isAppliedJob(item.job, appliedJobs)}
+                    onClick={() => markApplied(item.job)}
+                  >
+                    {appliedJobs && isAppliedJob(item.job, appliedJobs) ? "Applied" : "Mark as applied"}
+                  </button>
                   <a href={item.job.source_url} rel="noreferrer" target="_blank">
                     Apply now
                   </a>

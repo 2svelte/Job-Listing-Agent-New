@@ -39,3 +39,7 @@ export function comparePostedDates(a: string | null, b: string | null): number {
   if (second === null) return -1;
   return second - first;
 }
+
+export function sortJobsByRecent<T extends { job: { posted_at: string | null } }>(jobs: T[]): T[] {
+  return [...jobs].sort((a, b) => comparePostedDates(a.job.posted_at, b.job.posted_at));
+}

@@ -72,7 +72,7 @@ export async function GET(request: NextRequest) {
 
   const { data: jobsById, error: jobsByIdError } = await supabase
     .from("jobs")
-    .select("id,title,company_name,location,remote_type,employment_type,salary_min,salary_max,currency,source,source_url,tags,posted_at,visa_requirement")
+    .select("id,title,company_name,location,remote_type,employment_type,salary_min,salary_max,currency,source,source_job_id,source_url,tags,posted_at,visa_requirement")
     .in("id", jobIds);
 
   if (jobsByIdError) {

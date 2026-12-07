@@ -2,6 +2,12 @@
 
 This Turborepo starter is maintained by the Turborepo core team.
 
+## Application tracking
+
+Apply the SQL migrations in `supabase/migrations` to your Supabase database before
+using application tracking. The `live_job_applications` migration stores manually
+marked applications for live jobs that are not yet in the jobs table.
+
 ## Using this example
 
 Run the following command:
